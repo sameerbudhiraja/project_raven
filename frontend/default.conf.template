@@ -1,0 +1,36 @@
+server {
+    listen 8080;
+    root /usr/share/nginx/html;
+    server_tokens off;
+    access_log off;
+
+    location = /healthz {
+        return 200 "ok";
+    }
+
+    location = /config.json {
+        add_header Cache-Control "no-store";
+        default_type application/json;
+        return 200 '{"clerkPublishableKey":"${CLERK_PUBLISHABLE_KEY}"}';
+    }
+
+    location /api/ {
+        # Resolve the service again after a backend replacement.
+        resolver ${NGINX_LOCAL_RESOLVERS} valid=10s;
+        set $backend "${BACKEND_ADDRESS}";
+        proxy_pass http://$backend;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Cookie "";
+        proxy_connect_timeout 5s;
+    }
+
+    location /assets/ {
+        try_files $uri =404;
+    }
+
+    location / {
+        add_header Cache-Control "no-cache";
+        try_files $uri /index.html;
+    }
+}

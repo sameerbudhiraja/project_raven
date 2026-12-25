@@ -1,0 +1,2 @@
+ALTER TYPE "MonitorState" ADD VALUE 'ACTIVE';
+ALTER TYPE "MonitorState" ADD VALUE 'PAUSED';

@@ -1,0 +1,12 @@
+# Docker Compose includes this file automatically for local development and tests.
+services:
+  postgres:
+    ports:
+      - '127.0.0.1:54329:5432'
+    volumes:
+      - ./tests/fixtures/create-test-database.sql:/docker-entrypoint-initdb.d/test.sql:ro
+
+# Port publishing requires a non-internal network on Docker Desktop.
+networks:
+  data:
+    internal: false

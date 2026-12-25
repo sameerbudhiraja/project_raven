@@ -1,0 +1,258 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  owner
+  operator
+}
+
+enum Environment {
+  development
+  staging
+  production
+}
+
+model Account {
+  id           String        @id @default(uuid()) @db.VarChar(64)
+  clerkSubject String        @unique @db.VarChar(255)
+  role         Role          @default(owner)
+  disabledAt   DateTime?     @db.Timestamptz(3)
+  createdAt    DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime      @updatedAt @db.Timestamptz(3)
+  applications Application[]
+  keys         Idempotency[]
+}
+
+model Application {
+  id           String        @id @default(uuid()) @db.VarChar(64)
+  ownerId      String        @db.VarChar(64)
+  owner        Account       @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  serviceName  String        @db.VarChar(64)
+  environment  Environment
+  aiEnabled    Boolean       @default(false)
+  emailEnabled Boolean       @default(false)
+  deletingAt   DateTime?     @db.Timestamptz(3)
+  createdAt    DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime      @updatedAt @db.Timestamptz(3)
+  monitors     Monitor[]
+  events       AuditEvent[]
+  keys         Idempotency[]
+
+  @@unique([ownerId, serviceName, environment])
+  @@unique([ownerId, id])
+  @@index([ownerId, createdAt(sort: Desc), id(sort: Desc)])
+}
+
+model Idempotency {
+  id          String      @id @default(uuid()) @db.VarChar(64)
+  ownerId     String      @db.VarChar(64)
+  owner       Account     @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  route       String      @db.VarChar(128)
+  key         String      @db.Uuid
+  digest      String      @db.Char(64)
+  resultRef   String      @db.VarChar(64)
+  application Application @relation(fields: [ownerId, resultRef], references: [ownerId, id], onDelete: Restrict, onUpdate: Restrict)
+  monitorId   String?     @db.VarChar(64)
+  monitor     Monitor?    @relation(fields: [resultRef, monitorId], references: [appId, id], onDelete: Restrict, onUpdate: Restrict)
+  response    Json?
+  status      Int
+  expiresAt   DateTime    @db.Timestamptz(3)
+  createdAt   DateTime    @default(now()) @db.Timestamptz(3)
+
+  @@unique([ownerId, route, key])
+  @@index([expiresAt])
+}
+
+model AuditEvent {
+  id          String       @id @default(uuid()) @db.VarChar(64)
+  actor       String       @db.VarChar(64)
+  appId       String?      @db.VarChar(64)
+  application Application? @relation(fields: [appId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  action      String       @db.VarChar(64)
+  resource    String       @db.VarChar(128)
+  result      String       @db.VarChar(32)
+  requestId   String       @db.VarChar(64)
+  occurredAt  DateTime     @default(now()) @db.Timestamptz(3)
+  createdAt   DateTime     @default(now()) @db.Timestamptz(3)
+
+  @@index([actor, occurredAt])
+}
+
+enum MonitorState {
+  DRAFT
+  ARCHIVED
+  ACTIVE
+  PAUSED
+}
+
+model Monitor {
+  id             String        @id @default(uuid()) @db.VarChar(64)
+  appId          String        @db.VarChar(64)
+  application    Application   @relation(fields: [appId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  url            String        @db.VarChar(2048)
+  expectedStatus Int
+  intervalSec    Int
+  assertion      Json?
+  state          MonitorState  @default(DRAFT)
+  verifiedHost   String?       @db.VarChar(253)
+  proofUntil     DateTime?     @db.Timestamptz(3)
+  challenges     Challenge[]
+  nextDueAt      DateTime?     @db.Timestamptz(3)
+  health         Health?
+  coverage       Coverage      @default(UNKNOWN)
+  candidateAt    DateTime?     @db.Timestamptz(3)
+  recoveryAt     DateTime?     @db.Timestamptz(3)
+  incidentId     String?       @db.VarChar(64)
+  jobs           CheckJob[]
+  hours          HourlyStat[]
+  incidents      Incident[]
+  version        Int           @default(1)
+  createdAt      DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime      @updatedAt @db.Timestamptz(3)
+  keys           Idempotency[]
+
+  @@unique([appId, id])
+  @@index([appId, state, createdAt(sort: Desc), id(sort: Desc)])
+}
+
+enum ProofMethod {
+  dns
+  http
+}
+
+model Challenge {
+  id        String      @id @default(uuid()) @db.VarChar(64)
+  appId     String      @db.VarChar(64)
+  monitorId String      @db.VarChar(64)
+  monitor   Monitor     @relation(fields: [appId, monitorId], references: [appId, id], onDelete: Cascade, onUpdate: Restrict)
+  host      String      @db.VarChar(253)
+  method    ProofMethod
+  digest    String      @db.Char(64)
+  expiresAt DateTime    @db.Timestamptz(3)
+  usedAt    DateTime?   @db.Timestamptz(3)
+  createdAt DateTime    @default(now()) @db.Timestamptz(3)
+
+  @@index([monitorId, expiresAt])
+}
+
+enum Health {
+  UP
+  SUSPECT
+  DOWN
+}
+
+enum Coverage {
+  UNKNOWN
+  KNOWN
+}
+
+enum Outcome {
+  PASS
+  FAIL
+  UNKNOWN
+}
+
+enum JobState {
+  READY
+  LEASED
+  FINAL
+  CANCELLED
+}
+
+// A slot is its own durable dispatch record and can have only one final observation.
+model CheckJob {
+  id          String    @id @default(uuid()) @db.VarChar(64)
+  appId       String    @db.VarChar(64)
+  monitorId   String    @db.VarChar(64)
+  monitor     Monitor   @relation(fields: [appId, monitorId], references: [appId, id], onDelete: Cascade, onUpdate: Restrict)
+  version     Int
+  intervalSec Int
+  scheduledAt DateTime  @db.Timestamptz(3)
+  state       JobState  @default(READY)
+  dispatchAt  DateTime  @db.Timestamptz(3)
+  publishedAt DateTime? @db.Timestamptz(3)
+  attempts    Int       @default(0)
+  leaseToken  String?   @db.Uuid
+  leaseUntil  DateTime? @db.Timestamptz(3)
+  startedAt   DateTime? @db.Timestamptz(3)
+  observedAt  DateTime? @db.Timestamptz(3)
+  outcome     Outcome?
+  reason      String?   @db.VarChar(40)
+  status      Int?
+  durationMs  Int?
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@unique([monitorId, scheduledAt])
+  @@index([state, dispatchAt])
+  @@index([scheduledAt])
+}
+
+model HourlyStat {
+  appId         String   @db.VarChar(64)
+  monitorId     String   @db.VarChar(64)
+  monitor       Monitor  @relation(fields: [appId, monitorId], references: [appId, id], onDelete: Cascade, onUpdate: Restrict)
+  hour          DateTime @db.Timestamptz(3)
+  pass          Int      @default(0)
+  fail          Int      @default(0)
+  unknown       Int      @default(0)
+  durationCount Int      @default(0)
+  durationSumMs Int      @default(0)
+  histogram     Int[]
+
+  @@id([monitorId, hour])
+  @@index([hour])
+}
+
+enum IncidentState {
+  OPEN
+  RESOLVED
+}
+
+model Incident {
+  id            String          @id @default(uuid()) @db.VarChar(64)
+  appId         String          @db.VarChar(64)
+  monitorId     String          @db.VarChar(64)
+  monitor       Monitor         @relation(fields: [appId, monitorId], references: [appId, id], onDelete: Cascade, onUpdate: Restrict)
+  state         IncidentState   @default(OPEN)
+  version       Int
+  reason        String          @db.VarChar(40)
+  firstFailedAt DateTime        @db.Timestamptz(3)
+  openedAt      DateTime        @db.Timestamptz(3)
+  recoveredAt   DateTime?       @db.Timestamptz(3)
+  resolvedAt    DateTime?       @db.Timestamptz(3)
+  events        IncidentEvent[]
+
+  @@unique([appId, id])
+  @@index([appId, openedAt(sort: Desc), id(sort: Desc)])
+  @@index([monitorId, openedAt])
+}
+
+enum EventKind {
+  OPENED
+  RESOLVED
+}
+
+enum IntentState {
+  PENDING
+  SKIPPED
+}
+
+model IncidentEvent {
+  id         String      @id @default(uuid()) @db.VarChar(64)
+  appId      String      @db.VarChar(64)
+  incidentId String      @db.VarChar(64)
+  incident   Incident    @relation(fields: [appId, incidentId], references: [appId, id], onDelete: Cascade, onUpdate: Restrict)
+  kind       EventKind
+  occurredAt DateTime    @db.Timestamptz(3)
+  jobId      String      @db.VarChar(64)
+  delivery   IntentState
+  analysis   IntentState
+
+  @@unique([incidentId, kind])
+}

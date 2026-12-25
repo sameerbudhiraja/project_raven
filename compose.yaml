@@ -1,0 +1,176 @@
+name: project-raven
+
+# Host tools use DATABASE_URL from .env.local. Containers reach Postgres via DNS.
+x-database-url: &database-url postgresql://raven:${POSTGRES_PASSWORD:-raven_local}@postgres:5432/raven
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: raven
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-raven_local}
+      POSTGRES_DB: raven
+    volumes:
+      - raven-db:/var/lib/postgresql/data
+    networks: [data]
+    healthcheck:
+      # Check the same Docker DNS name and TCP port used by Prisma.
+      test: ['CMD', 'pg_isready', '-h', 'postgres', '-p', '5432', '-U', 'raven', '-d', 'raven']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  migrate:
+    image: ${IMAGE_PREFIX:-}raven-migrate:${IMAGE_TAG:-local}
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: migrate
+    environment:
+      DATABASE_URL: *database-url
+    networks: [data]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: 'no'
+
+  egress:
+    pull_policy: never
+    image: ${IMAGE_PREFIX:-}raven-backend:${IMAGE_TAG:-local}
+    command: ['node', 'backend/dist/egress.js']
+    networks: [probes]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3080/livez').then(r => process.exit(r.ok ? 0 : 1))",
+        ]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+    restart: on-failure:3
+
+  backend:
+    image: ${IMAGE_PREFIX:-}raven-backend:${IMAGE_TAG:-local}
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: runtime
+    environment:
+      DATABASE_URL: *database-url
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:5173}
+      CLERK_ISSUER: ${CLERK_ISSUER:-}
+      CLERK_SECRET_KEY: ${CLERK_SECRET_KEY:-}
+      CLERK_PUBLISHABLE_KEY: ${CLERK_PUBLISHABLE_KEY:-${VITE_CLERK_PUBLISHABLE_KEY:-}}
+      CLERK_AUDIENCE: ${CLERK_AUDIENCE:-}
+      CURSOR_SECRET: ${CURSOR_SECRET:-}
+      EGRESS_ORIGIN: http://egress:3080
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    networks: [web, data, probes]
+    depends_on:
+      egress:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          'fetch("http://127.0.0.1:3000/readyz").then(r => process.exit(r.ok ? 0 : 1))',
+        ]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+    stop_grace_period: 20s
+    restart: 'on-failure:3'
+
+  redis:
+    image: redis:7-alpine
+    command: ['redis-server', '--maxmemory-policy', 'noeviction', '--save', '']
+    networks: [queue]
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 3s
+      timeout: 3s
+      retries: 15
+    restart: unless-stopped
+
+  scheduler:
+    image: ${IMAGE_PREFIX:-}raven-backend:${IMAGE_TAG:-local}
+    pull_policy: never
+    command: ['node', 'backend/dist/background.js', 'scheduler']
+    environment:
+      DATABASE_URL: *database-url
+      REDIS_HOST: redis
+    networks: [queue, data]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck: &background-health
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3081').then(r=>process.exit(r.ok?0:1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+    stop_grace_period: 20s
+    restart: unless-stopped
+
+  worker:
+    image: ${IMAGE_PREFIX:-}raven-backend:${IMAGE_TAG:-local}
+    pull_policy: never
+    command: ['node', 'backend/dist/background.js', 'worker']
+    environment:
+      DATABASE_URL: *database-url
+      REDIS_HOST: redis
+      EGRESS_ORIGIN: http://egress:3080
+    networks: [queue, data, probes]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      egress:
+        condition: service_healthy
+    healthcheck: *background-health
+    stop_grace_period: 20s
+    restart: unless-stopped
+
+  frontend:
+    image: ${IMAGE_PREFIX:-}raven-frontend:${IMAGE_TAG:-local}
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    environment:
+      CLERK_PUBLISHABLE_KEY: ${CLERK_PUBLISHABLE_KEY:-${VITE_CLERK_PUBLISHABLE_KEY:-}}
+    ports:
+      - '127.0.0.1:${FRONTEND_PORT:-5173}:8080'
+    networks: [web]
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:8080/healthz']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+networks:
+  web:
+  probes:
+  queue:
+    internal: true
+  data:
+    internal: true
+
+volumes:
+  raven-db:

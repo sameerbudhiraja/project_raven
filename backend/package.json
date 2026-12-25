@@ -1,0 +1,21 @@
+{
+  "name": "@raven/backend",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@clerk/backend": "^3.41.0",
+    "@clerk/shared": "^4.55.0",
+    "@prisma/client": "6.19.3",
+    "bullmq": "^5.81.6",
+    "express": "^5.2.1",
+    "winston": "^3.19.0",
+    "zod": "^4.3.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "prisma": "6.19.3"
+  },
+  "scripts": {
+    "build": "esbuild main=server.js egress.js background.js --bundle --platform=node --target=node22 --format=esm --packages=external --outdir=dist"
+  }
+}
