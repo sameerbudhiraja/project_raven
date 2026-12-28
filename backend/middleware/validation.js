@@ -1,7 +1,7 @@
 import express from 'express';
 import { z } from 'zod';
 import { ApiError } from '../utils/apiError.js';
-import { idempotencyKey } from '../../api-schemas.js';
+import { idempotencyKey } from '../../shared/schemas/common.schema.js';
 
 const bodyLimitBytes = 16 * 1024;
 export const emptyObject = z.strictObject({});

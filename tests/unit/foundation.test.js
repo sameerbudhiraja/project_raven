@@ -1,8 +1,8 @@
 import { expect, test, vi } from 'vitest';
 import { errorHandler } from '../../backend/middleware/errorHandler.js';
 import { ApiError } from '../../backend/utils/apiError.js';
-import { AuthService, requireOwner } from '../../backend/services/auth.js';
-import { createApplication, updateApplication } from '../../api-schemas.js';
+import { AuthService, requireOwner } from '../../backend/modules/auth/auth.service.js';
+import { createApplication, updateApplication } from '../../shared/schemas/application.schema.js';
 import { token, verify } from '../fixtures/session.js';
 import { configSchema } from '../../backend/config/env.js';
 import { cursors } from '../../backend/utils/pagination.js';
@@ -32,9 +32,9 @@ test.each([
 });
 test('unauthenticated requests never provision accounts', async () => {
   const provision = vi.fn();
-  await expect(
-    new AuthService(verify, { provision }).authenticate('invalid'),
-  ).rejects.toMatchObject({ status: 401 });
+  await expect(new AuthService(verify, provision).authenticate('invalid')).rejects.toMatchObject({
+    status: 401,
+  });
   expect(provision).not.toHaveBeenCalled();
 });
 test('operators cannot own applications', () => {

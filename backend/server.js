@@ -1,7 +1,7 @@
 import { network } from './probes/network.js';
 import { apiLogger, errorClass } from './config/logger.js';
 import { database } from './database/connection.js';
-import { clerkSession } from './services/clerk.js';
+import { clerkSession } from './modules/auth/clerk.js';
 import { configSchema } from './config/env.js';
 import { createApp } from './app.js';
 

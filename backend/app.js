@@ -1,5 +1,5 @@
+import { provisionAccount } from './modules/auth/account.repository.js';
 import { network as defaultNetwork } from './probes/network.js';
-import { ProofService } from './services/hostVerification.js';
 import express from 'express';
 import { authenticate } from './middleware/auth.js';
 import { errorHandler } from './middleware/errorHandler.js';
@@ -8,9 +8,7 @@ import { requestLogger } from './middleware/requestLogger.js';
 import { checkBodySize } from './middleware/validation.js';
 import { apiRoutes } from './routes/api.js';
 import { healthRoutes } from './routes/health.js';
-import { MonitorService } from './services/monitor.js';
-import { ApplicationService } from './services/application.js';
-import { AuthService } from './services/auth.js';
+import { AuthService } from './modules/auth/auth.service.js';
 import { ApiError } from './utils/apiError.js';
 
 export function createApp({
@@ -22,8 +20,7 @@ export function createApp({
   network = defaultNetwork(),
 }) {
   const app = express();
-  const auth = new AuthService(verify, db.accounts);
-  const applications = new ApplicationService(db.applications);
+  const auth = new AuthService(verify, (subject) => provisionAccount(db.client, subject));
   let isStopping = false;
 
   app.disable('x-powered-by');
@@ -42,13 +39,7 @@ export function createApp({
     '/api/v1',
     authenticate(auth, origin),
     rateLimit(),
-    apiRoutes(
-      applications,
-      new MonitorService(db.monitors, network),
-      new ProofService(db.monitors, network),
-      db.history,
-      cursorSecret,
-    ),
+    apiRoutes({ db: db.client, network, cursorSecret }),
   );
 
   app.use(() => {

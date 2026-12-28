@@ -13,8 +13,8 @@
 !frontend/public/**
 !frontend/src/**
 !frontend/default.conf.template
-!api-schemas.js
-!evaluate-response.js
+!shared/**/*.js
+!shared/*.js
 **/.env*
 **/node_modules
 **/dist

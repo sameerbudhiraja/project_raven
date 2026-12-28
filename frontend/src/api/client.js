@@ -1,20 +1,16 @@
 import {
   activation,
-  checksPage,
-  series,
-  incidentPage,
   challenge,
   verification,
   observation,
-  application,
   monitor,
   monitorPage,
   monitorReceipt,
-  principal,
-  page,
-  receipt,
-  errorEnvelope,
-} from '../../../api-schemas.js';
+} from '../../../shared/schemas/monitor.schema.js';
+import { checksPage, series, incidentPage } from '../../../shared/schemas/history.schema.js';
+import { application, page, receipt } from '../../../shared/schemas/application.schema.js';
+import { principal } from '../../../shared/schemas/auth.schema.js';
+import { errorEnvelope } from '../../../shared/schemas/common.schema.js';
 
 function monitorPath(id) {
   return '/monitors/' + encodeURIComponent(id);

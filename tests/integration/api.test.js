@@ -1,5 +1,11 @@
-import { MonitorService } from '../../backend/services/monitor.js';
-import { monitoring } from '../../backend/monitoring/schedule.js';
+import { ApplicationService } from '../../backend/modules/applications/application.service.js';
+import { MonitorService } from '../../backend/modules/monitors/monitor.service.js';
+import {
+  claimCheck,
+  finishCheck,
+  runCheck,
+} from '../../backend/modules/monitoring/check.service.js';
+import { planChecks } from '../../backend/modules/monitoring/schedule.service.js';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { beforeAll, afterAll, expect, test, vi } from 'vitest';
@@ -108,6 +114,10 @@ test('account restrictions and authentication cover all application routes', asy
     ['/monitors/x/challenges', 'POST'],
     ['/monitors/x/verify', 'POST'],
     ['/monitors/x/check', 'POST'],
+    ['/monitors/x/activate', 'POST'],
+    ['/monitors/x/checks', 'GET'],
+    ['/monitors/x/series', 'GET'],
+    ['/apps/x/incidents', 'GET'],
     ['/apps/x', 'PATCH'],
     ['/apps/x/monitors', 'GET'],
     ['/apps/x/monitors', 'POST'],
@@ -201,6 +211,20 @@ test('registration, concurrent replay, preferences, audit and owner isolation', 
     (await request('/apps', alice, 'POST', { ...input, serviceName: 'another' }, key)).status,
   ).toBe(201);
 });
+test('a failed audit rolls back application creation and its replay receipt', async () => {
+  const subject = prefix + '_rollback';
+  const user = (await request('/me', subject)).data;
+  const key = randomUUID();
+  const applications = new ApplicationService(db.client);
+  // AuditEvent.requestId is limited to 64 characters. Force the last insert to fail.
+  await expect(applications.create(user, input, key, 'x'.repeat(65))).rejects.toMatchObject({
+    code: 'P2000',
+  });
+  expect(await sql.application.count({ where: { ownerId: user.id } })).toBe(0);
+  expect(await sql.idempotency.count({ where: { ownerId: user.id, key } })).toBe(0);
+  expect((await request('/apps', subject, 'POST', input, key)).status).toBe(201);
+});
+
 test('only verified owners can opt into email', async () => {
   const subject = prefix + '_unverified';
   const { data } = await request('/apps', subject, 'POST', input);
@@ -563,6 +587,43 @@ test('HTTPS uses the fixed path and in-flight observations cannot survive deleti
   expect(await sql.monitor.count({ where: { appId } })).toBe(0);
 });
 
+test('manual checks share the host concurrency limit with verification and release it after completion', async () => {
+  const owner = prefix + '_shared_limit';
+  const appId = (await request('/apps', owner, 'POST', input)).data.id;
+  const host = 'shared.example.com';
+  const monitor = await sql.monitor.create({
+    data: {
+      ...draft,
+      appId,
+      url: 'https://' + host + '/health',
+      verifiedHost: host,
+      proofUntil: new Date(Date.now() + 60000),
+    },
+  });
+  const path = '/monitors/' + monitor.id;
+  const challenge = (await request(path + '/challenges', owner, 'POST', { method: 'dns' })).data;
+  const verifyHost = () => request(path + '/verify', owner, 'POST', { challengeId: challenge.id });
+  const response = Promise.withResolvers();
+  const read = vi.fn(() => response.promise);
+  network.get.mockImplementationOnce(read).mockImplementationOnce(read);
+  const checks = Promise.all(
+    [1, 2].map(() =>
+      request(path + '/check', owner, 'POST', {}, randomUUID(), 'application/json', '"1"'),
+    ),
+  );
+  network.txt.mockResolvedValueOnce([challenge.value]);
+  try {
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    expect(await verifyHost()).toMatchObject({ status: 409, code: 'IN_PROGRESS' });
+  } finally {
+    response.resolve({ status: 200, body: '{"db":{"ready":true}}' });
+    await checks;
+  }
+  expect((await checks).map((result) => result.status)).toEqual([200, 200]);
+  expect((await verifyHost()).data).toEqual({ verified: true, version: 2 });
+  expect(await sql.checkJob.count({ where: { monitorId: monitor.id } })).toBe(0);
+});
+
 test('activation, duplicate dispatch, ordered incidents, history, pause, resume and stale leases', async () => {
   const owner = prefix + '_schedule';
   const appId = (await request('/apps', owner, 'POST', input)).data.id;
@@ -602,21 +663,24 @@ test('activation, duplicate dispatch, ordered incidents, history, pause, resume 
   expect((await request(app + '/monitors', owner)).data.items[0].state).toBe('ACTIVE');
   const base = Math.floor(Date.now() / 3600000) * 3600000 - 3600000;
   let time = base;
-  const tasks = monitoring(sql, () => new Date(time));
+  const clock = () => new Date(time);
   await sql.monitor.update({ where: { id }, data: { nextDueAt: new Date(time) } });
   const fail = { status: 503, body: '{}' };
   const pass = { status: 200, body: '{"db":{"ready":true}}' };
   const timeline = [fail, fail, pass, null, pass, pass];
   for (const [i, sample] of timeline.entries()) {
     time = base + 300000 * i + (sample ? 0 : 61000);
-    const jobs = (await Promise.all([tasks.plan(), tasks.plan()])).flat();
+    const jobs = (await Promise.all([planChecks(sql, clock()), planChecks(sql, clock())])).flat();
     const job = await sql.checkJob.findUniqueOrThrow({
       where: { monitorId_scheduledAt: { monitorId: id, scheduledAt: new Date(base + i * 300000) } },
     });
     if (sample) {
       expect(jobs.filter((value) => value === job.id)).toHaveLength(1);
       network.get.mockResolvedValueOnce(sample);
-      await Promise.all([tasks.work(job.id, network), tasks.work(job.id, network)]);
+      await Promise.all([
+        runCheck(sql, job.id, network, clock),
+        runCheck(sql, job.id, network, clock),
+      ]);
     } else expect(job.reason).toBe('MISSED');
     const row = await current();
     expect(row.health).toBe(['SUSPECT', 'DOWN', 'DOWN', 'DOWN', 'DOWN', 'UP'][i]);
@@ -658,28 +722,28 @@ test('activation, duplicate dispatch, ordered incidents, history, pause, resume 
   for (const url of [app + '/incidents', path + '/series', path + '/checks'])
     expect((await request(url, bob)).status).toBe(404);
   time = base + 1800000;
-  await tasks.plan();
+  await planChecks(sql, clock());
   const pending = await sql.checkJob.findFirstOrThrow({ where: { monitorId: id, state: 'READY' } });
   time += 6000;
-  expect(await tasks.plan()).toContain(pending.id);
-  const lost = await tasks.claim(pending.id);
+  expect(await planChecks(sql, clock())).toContain(pending.id);
+  const lost = await claimCheck(sql, pending.id, clock);
   time += 21000;
-  expect(await tasks.plan()).toContain(pending.id);
-  const second = await tasks.claim(pending.id);
+  expect(await planChecks(sql, clock())).toContain(pending.id);
+  const second = await claimCheck(sql, pending.id, clock);
   const stale = { reason: 'STATUS', outcome: 'FAIL', status: 503, durationMs: 50 };
-  await tasks.finish(pending.id, lost.token, stale);
+  await finishCheck(sql, pending.id, lost.token, stale, clock);
   expect((await current()).health).toBe('UP');
   expect((await edit(3, { state: 'PAUSED' })).data).toMatchObject({
     state: 'PAUSED',
     nextDueAt: null,
   });
-  await tasks.finish(pending.id, second.token, stale);
+  await finishCheck(sql, pending.id, second.token, stale, clock);
   expect((await sql.checkJob.findUniqueOrThrow({ where: { id: pending.id } })).state).toBe(
     'CANCELLED',
   );
   expect((await activate(4)).data.state).toBe('ACTIVE');
   await sql.monitor.update({ where: { id }, data: { proofUntil: new Date(time - 1) } });
-  await tasks.plan();
+  await planChecks(sql, clock());
   expect((await current()).state).toBe('PAUSED');
   expect((await erase(owner, appId)).status).toBe(202);
   expect(await sql.checkJob.count({ where: { monitorId: id } })).toBe(0);
@@ -690,7 +754,7 @@ test('capacity is reserved once, an edit fences an active job and a URL change r
   const owner = prefix + '_cap';
   const appId = (await request('/apps', owner, 'POST', input)).data.id;
   const user = (await request('/me', owner)).data;
-  const service = new MonitorService(db.monitors, network, 1);
+  const service = new MonitorService(db.client, network, 1);
   const create = async () =>
     sql.monitor.create({
       data: {
@@ -710,10 +774,10 @@ test('capacity is reserved once, an edit fences an active job and a URL change r
   const active = await sql.monitor.findFirstOrThrow({ where: { appId, state: 'ACTIVE' } });
   const other = targets.find((row) => row.id !== active.id);
   const path = '/monitors/' + active.id;
-  const tasks = monitoring(sql, () => active.nextDueAt);
-  await tasks.plan();
+  const clock = () => active.nextDueAt;
+  await planChecks(sql, clock());
   const job = await sql.checkJob.findFirstOrThrow({ where: { monitorId: active.id } });
-  const prior = await tasks.claim(job.id);
+  const prior = await claimCheck(sql, job.id, clock);
   const patch = (version, body) =>
     request(path, owner, 'PATCH', body, '', 'application/json', version);
   expect((await patch('"2"', { intervalSec: 900 })).data).toMatchObject({
@@ -721,12 +785,18 @@ test('capacity is reserved once, an edit fences an active job and a URL change r
     version: 3,
     intervalSec: 900,
   });
-  await tasks.finish(job.id, prior.token, {
-    status: 200,
-    reason: 'PASS',
-    outcome: 'PASS',
-    durationMs: 1,
-  });
+  await finishCheck(
+    sql,
+    job.id,
+    prior.token,
+    {
+      status: 200,
+      reason: 'PASS',
+      outcome: 'PASS',
+      durationMs: 1,
+    },
+    clock,
+  );
   expect((await request(path, owner)).data.health).toBeNull();
   expect((await patch('"3"', { url: 'https://new.example.com/health' })).data).toMatchObject({
     state: 'DRAFT',
