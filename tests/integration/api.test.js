@@ -1,3 +1,4 @@
+import { dashboard, dashboardChecks } from '../../shared/schemas/dashboard.schema.js';
 import { ApplicationService } from '../../backend/modules/applications/application.service.js';
 import { MonitorService } from '../../backend/modules/monitors/monitor.service.js';
 import {
@@ -118,6 +119,9 @@ test('account restrictions and authentication cover all application routes', asy
     ['/monitors/x/checks', 'GET'],
     ['/monitors/x/series', 'GET'],
     ['/apps/x/incidents', 'GET'],
+    ['/dashboard', 'GET'],
+    ['/dashboard/checks', 'GET'],
+    ['/dashboard/incidents', 'GET'],
     ['/apps/x', 'PATCH'],
     ['/apps/x/monitors', 'GET'],
     ['/apps/x/monitors', 'POST'],
@@ -719,6 +723,20 @@ test('activation, duplicate dispatch, ordered incidents, history, pause, resume 
   expect((await request(app + '/incidents?monitorId=' + id, owner)).data.items[0].state).toBe(
     'RESOLVED',
   );
+  const snapshot = dashboard.parse((await request('/dashboard', owner)).data);
+  expect(snapshot.overall.metrics).toMatchObject({
+    pass: 3,
+    fail: 2,
+    unknown: 1,
+    uptime: 0.6,
+    coverage: 5 / 6,
+    durationCount: 5,
+  });
+  expect(snapshot.overall.failures).toEqual([{ reason: 'STATUS', count: 2 }]);
+  expect((await request('/dashboard/incidents?state=RESOLVED', owner)).data.items[0].id).toBe(
+    incident.id,
+  );
+  expect((await request('/dashboard/incidents?monitorId=' + id, bob)).status).toBe(404);
   for (const url of [app + '/incidents', path + '/series', path + '/checks'])
     expect((await request(url, bob)).status).toBe(404);
   time = base + 1800000;
@@ -805,6 +823,139 @@ test('capacity is reserved once, an edit fences an active job and a URL change r
   });
   expect(await activate(other.id)).toMatchObject({ state: 'ACTIVE' });
   await erase(owner, appId);
+});
+
+test('dashboard scopes samples across applications, merges raw latency and paginates tied timestamps', async () => {
+  const owner = prefix + '_dashboard';
+  const second = prefix + '_other_dashboard';
+  const appIds = [];
+  async function addMonitor(subject, serviceName) {
+    const appId = (await request('/apps', subject, 'POST', { ...input, serviceName })).data.id;
+    appIds.push([subject, appId]);
+    const monitorId = (await request('/apps/' + appId + '/monitors', subject, 'POST', draft)).data
+      .id;
+    return { appId, monitorId };
+  }
+  const first = await addMonitor(owner, 'first');
+  const other = await addMonitor(owner, 'second');
+  const foreign = await addMonitor(second, 'outside');
+  const archived = await addMonitor(owner, 'archived');
+  await sql.monitor.update({ where: { id: archived.monitorId }, data: { state: 'ARCHIVED' } });
+  const now = Date.now();
+  function sample(scope, minutes, outcome, status, durationMs, reason, intervalSec = 60) {
+    const at = new Date(now - minutes * 60000);
+    return {
+      ...scope,
+      scheduledAt: at,
+      dispatchAt: at,
+      observedAt: at,
+      version: 1,
+      intervalSec,
+      state: 'FINAL',
+      outcome,
+      status,
+      durationMs,
+      reason,
+    };
+  }
+  await sql.checkJob.createMany({
+    data: [
+      sample(first, 25, 'PASS', 200, 20, 'PASS', 300),
+      sample(first, 15, 'FAIL', 200, 40, 'MISMATCH'),
+      sample(other, 15, 'FAIL', 503, 500, 'STATUS'),
+      sample(other, 12, 'UNKNOWN', null, 9999, 'UNAVAILABLE'),
+      sample(first, 75, 'PASS', 200, 12, 'PASS'),
+      sample(foreign, 8, 'FAIL', 500, 501, 'STATUS'),
+      sample(archived, 8, 'FAIL', 500, 502, 'STATUS'),
+      { ...sample(first, 9, null, null, null, null), state: 'CANCELLED', observedAt: null },
+    ],
+  });
+  const result = await request('/dashboard?window=1h', owner);
+  expect(result.status).toBe(200);
+  const view = dashboard.parse(result.data);
+  expect(view.monitors.map((item) => item.id)).toEqual([first.monitorId, other.monitorId]);
+  expect(view.overall.metrics).toMatchObject({
+    total: 4,
+    pass: 1,
+    fail: 2,
+    unknown: 1,
+    availability: 5 / 7,
+    uptime: 1 / 3,
+    coverage: 3 / 4,
+    durationCount: 3,
+    meanMs: 560 / 3,
+    p50Ms: 40,
+    p95Ms: 500,
+    p99Ms: 500,
+  });
+  expect(view.monitors[0].metrics.p95Ms).toBe(40);
+  expect(view.overall.series.reduce((sum, row) => sum + row.total, 0)).toBe(4);
+  expect(view.overall.failures).toEqual([
+    { reason: 'MISMATCH', count: 1 },
+    { reason: 'STATUS', count: 1 },
+  ]);
+  expect((await request('/dashboard?window=7d', owner)).data.overall.metrics.total).toBe(5);
+  expect((await request('/dashboard?window=90d', owner)).status).toBe(422);
+  expect((await request('/dashboard?ownerId=other', owner)).status).toBe(422);
+  const path = '/dashboard/checks?window=1h&limit=1&outcome=FAIL';
+  const page = dashboardChecks.parse((await request(path, owner)).data);
+  const next = await request(path + '&cursor=' + page.next, owner);
+  expect(next.data.next).toBeNull();
+  expect(next.data.items[0].id).not.toBe(page.items[0].id);
+  expect((await request(path + '&cursor=' + page.next, second)).code).toBe('BAD_CURSOR');
+  expect((await request(path.replace('FAIL', 'PASS') + '&cursor=' + page.next, owner)).code).toBe(
+    'BAD_CURSOR',
+  );
+  expect((await request('/dashboard/checks?monitorId=' + foreign.monitorId, owner)).status).toBe(
+    404,
+  );
+  expect(
+    (await request('/dashboard/checks?monitorId=' + other.monitorId, owner)).data.items,
+  ).toHaveLength(2);
+  const past = (days) => new Date(now - days * 86400000);
+  await sql.incident.createMany({
+    data: [
+      {
+        ...first,
+        state: 'RESOLVED',
+        version: 1,
+        reason: 'STATUS',
+        firstFailedAt: past(14),
+        openedAt: past(13),
+        recoveredAt: past(11),
+        resolvedAt: past(10),
+      },
+      {
+        ...other,
+        state: 'OPEN',
+        version: 1,
+        reason: 'MISMATCH',
+        firstFailedAt: past(102),
+        openedAt: past(101),
+      },
+      {
+        ...foreign,
+        state: 'OPEN',
+        version: 1,
+        reason: 'MISMATCH',
+        firstFailedAt: past(10),
+        openedAt: past(9),
+      },
+    ],
+  });
+  const incidents = '/dashboard/incidents';
+  const current = await request(incidents + '?window=1h', owner);
+  expect(current.data.items.map((row) => row.monitorId)).toEqual([other.monitorId]);
+  const retained = await request(incidents + '?window=retained&limit=1', owner);
+  expect(retained.data.items[0].monitorId).toBe(first.monitorId);
+  expect(retained.data.next).toBeTruthy();
+  const older = await request(incidents + '?window=retained&cursor=' + retained.data.next, owner);
+  expect(older.data.items.map((row) => row.monitorId)).toEqual([other.monitorId]);
+  expect((await request('/dashboard/checks?window=retained', owner)).status).toBe(422);
+  for (const [subject, appId] of appIds) await erase(subject, appId);
+  const empty = dashboard.parse((await request('/dashboard', owner)).data);
+  expect(empty.monitors).toEqual([]);
+  expect(empty.overall.metrics.total).toBe(0);
 });
 
 test('liveness, schema readiness, dependency outage and shutdown', async () => {

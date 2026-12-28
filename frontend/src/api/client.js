@@ -1,3 +1,4 @@
+import { dashboard, dashboardChecks } from '../../../shared/schemas/dashboard.schema.js';
 import {
   activation,
   challenge,
@@ -61,6 +62,12 @@ export function client(getToken) {
     });
   }
   return {
+    dashboard: async (window) =>
+      dashboard.parse(await call('/dashboard?' + new URLSearchParams({ window }))),
+    dashboardChecks: async (filters) =>
+      dashboardChecks.parse(await call('/dashboard/checks?' + new URLSearchParams(filters))),
+    dashboardIncidents: async (filters) =>
+      incidentPage.parse(await call('/dashboard/incidents?' + new URLSearchParams(filters))),
     activate: async (id, version) => activation.parse(await action(id, 'activate', {}, version)),
     pause: async (id, version) =>
       monitor.parse(
