@@ -3,6 +3,8 @@ import { noBody, noQuery } from '../middleware/validation.js';
 import { getCurrentUser } from '../modules/auth/auth.controller.js';
 import { ApplicationService } from '../modules/applications/application.service.js';
 import { registerApplicationRoutes } from '../modules/applications/application.routes.js';
+import { DashboardService } from '../modules/dashboard/dashboard.service.js';
+import { registerDashboardRoutes } from '../modules/dashboard/dashboard.routes.js';
 import { HistoryService } from '../modules/history/history.service.js';
 import { registerHistoryRoutes } from '../modules/history/history.routes.js';
 import { registerMonitorRoutes } from '../modules/monitors/monitor.routes.js';
@@ -23,6 +25,7 @@ export function apiRoutes({ db, network, cursorSecret }) {
     manualChecks: new ManualCheckService(db, network, limits),
     cursorSecret,
   });
+  registerDashboardRoutes(router, new DashboardService(db, cursorSecret));
   registerHistoryRoutes(router, new HistoryService(db, cursorSecret));
   return router;
 }

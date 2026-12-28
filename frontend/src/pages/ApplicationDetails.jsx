@@ -144,6 +144,7 @@ function DeleteApplication({ app, user, api }) {
       await cache.cancelQueries({ queryKey: appKey });
       cache.removeQueries({ queryKey: appKey });
       cache.removeQueries({ queryKey: [user.id, 'apps'] });
+      cache.removeQueries({ queryKey: [user.id, 'dashboard'] });
       navigate('/apps', { replace: true });
     },
   });

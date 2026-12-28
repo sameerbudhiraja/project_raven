@@ -6,7 +6,7 @@ import {
 } from '../monitoring/rules.js';
 import { ApiError } from '../../utils/apiError.js';
 import { hourMs, dayMs } from '../../utils/time.js';
-import { cursors } from '../../utils/pagination.js';
+import { cursors, historyPage } from '../../utils/pagination.js';
 import { listChecks, listHourlyStats, listIncidents } from './history.repository.js';
 
 function parseRange(query, days, isHourly = false) {
@@ -22,14 +22,6 @@ function parseRange(query, days, isHourly = false) {
   )
     throw new ApiError(422, 'RANGE', 'Supply a valid UTC time range within retention.');
   return { gte, lt };
-}
-
-function historyPage(rows, limit, dateField, codec, ownerId) {
-  const items = rows.slice(0, limit);
-  if (rows.length <= limit) return { items, next: null };
-  const last = items.at(-1);
-  const next = codec.encode(ownerId, { id: last.id, createdAt: last[dateField] });
-  return { items, next };
 }
 
 function estimateP95(histogram, durationCount) {

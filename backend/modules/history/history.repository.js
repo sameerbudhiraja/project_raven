@@ -4,7 +4,18 @@ function requireResource(value) {
   if (!value) throw new ApiError(404, 'NOT_FOUND', 'Resource not found.');
   return value;
 }
-const incidentSelect = {
+export const checkSelect = {
+  id: true,
+  version: true,
+  scheduledAt: true,
+  observedAt: true,
+  outcome: true,
+  reason: true,
+  status: true,
+  durationMs: true,
+};
+
+export const incidentSelect = {
   id: true,
   monitorId: true,
   state: true,
@@ -24,16 +35,7 @@ export async function listChecks(db, ownerId, id, range, take, after) {
           state: 'FINAL',
           scheduledAt: { ...range, ...(after ? { lt: after.createdAt } : {}) },
         },
-        select: {
-          id: true,
-          version: true,
-          scheduledAt: true,
-          observedAt: true,
-          outcome: true,
-          reason: true,
-          status: true,
-          durationMs: true,
-        },
+        select: checkSelect,
         orderBy: { scheduledAt: 'desc' },
         take,
       },

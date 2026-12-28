@@ -1,9 +1,11 @@
+import { cleanupDashboardFixture, runDashboardCycle } from '../fixtures/dashboard.js';
 import { test, expect } from '@playwright/test';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 
 let server;
+let dashboardFixture;
 async function start(page) {
   server = fork('tests/fixtures/api.js');
   const [token] = await once(server, 'message');
@@ -17,7 +19,11 @@ async function stop() {
     await once(server, 'exit');
   }
 }
-test.afterEach(stop);
+test.afterEach(async () => {
+  await stop();
+  if (dashboardFixture) await cleanupDashboardFixture(dashboardFixture);
+  dashboardFixture = undefined;
+});
 test('authenticate, register, save preferences and reopen after an API restart', async ({
   page,
 }, info) => {
@@ -101,16 +107,18 @@ test('validate, save, reopen, edit and archive a monitor draft', async ({ page }
   await expect(page.getByText('No monitors yet')).toBeVisible();
 });
 
-test('verify a monitor, run a check, then cancel and confirm owner deletion', async ({
+test('verify, monitor a failure and recovery on the dashboard, then delete the application', async ({
   page,
 }, info) => {
   const name = 'temp-' + randomUUID();
+  dashboardFixture = name;
   await start(page);
   await page.getByRole('link', { name: 'New application' }).click();
   await page.getByLabel('Service name').fill(name);
   await page.getByRole('button', { name: 'Create application' }).click();
   await page.getByRole('button', { name: 'New monitor' }).click();
   const overview = page.url();
+  await page.getByLabel('Check interval').selectOption('300');
   await page.getByLabel('Endpoint URL').fill('https://browser.example.com/health');
   await page.getByRole('button', { name: 'Save draft' }).click();
   await page.getByRole('button', { name: 'Verify host' }).click();
@@ -130,6 +138,36 @@ test('verify a monitor, run a check, then cancel and confirm owner deletion', as
   await page.getByRole('button', { name: 'History' }).click();
   await expect(page.getByText(/No scheduled checks yet/)).toBeVisible();
   await page.screenshot({ path: info.outputPath('check.png'), fullPage: true });
+  await page.getByRole('link', { name: 'View dashboard' }).click();
+  await expect(page.getByText('No completed HTTP responses.')).toBeVisible();
+  await runDashboardCycle(overview.split('/').at(-1));
+  await page.getByRole('button', { name: '1h', exact: true }).click();
+  await expect(page.getByRole('table', { name: 'All monitors' })).toContainText('75.00%');
+  await expect(page.getByRole('table', { name: 'Incident history' })).toContainText('Resolved');
+  await page.getByLabel('All retained incidents').check();
+  await page.getByLabel('Filter incidents').selectOption('OPEN');
+  await expect(page.getByText('No matching incidents.')).toBeVisible();
+  await page.getByLabel('Filter incidents').selectOption('RESOLVED');
+  await expect(page.getByRole('table', { name: 'Incident history' })).toContainText('Resolved');
+  await expect(page.locator('.recharts-wrapper')).toHaveCount(4);
+  await expect(page.locator('.recharts-line-curve').first()).toBeVisible();
+  await page.getByLabel('Filter checks').selectOption('FAIL');
+  const checks = page.getByRole('table', { name: 'Scheduled checks' });
+  await expect(checks.getByRole('row')).toHaveCount(3);
+  await expect(checks.getByText('503')).toHaveCount(2);
+  await page.screenshot({ path: info.outputPath('dashboard.png'), fullPage: true });
+  await page.getByText('View chart data').click();
+  await expect(page.getByRole('table', { name: 'Chart data' }).getByRole('row')).toHaveCount(13);
+  await page.setViewportSize({ width: 375, height: 800 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await page.screenshot({ path: info.outputPath('dashboard-mobile.png'), fullPage: true });
+  await page.getByLabel('Monitor', { exact: true }).selectOption('');
+  await expect(page.getByRole('heading', { name: 'Monitoring dashboard' })).toBeVisible();
+  await page
+    .getByRole('table', { name: 'All monitors' })
+    .getByRole('link', { name: new RegExp(name) })
+    .click();
+  await expect(page).toHaveURL(overview);
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   await expect(page.getByText('paused', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Resume' }).click();

@@ -1,3 +1,4 @@
+import { Link } from 'react-router';
 import { MonitorHistory } from './MonitorHistory.jsx';
 import { HostVerification } from './HostVerification.jsx';
 import { useState } from 'react';
@@ -137,6 +138,13 @@ export default function Monitors({ appId, api, user }) {
           </div>
         )}
         <HostVerification key={item.version} api={api} item={item} refresh={refresh} />
+        <Link
+          className="flex items-center gap-2 font-medium text-indigo-700"
+          to={'/dashboard?monitorId=' + item.id}
+        >
+          <Activity size={17} />
+          View dashboard
+        </Link>
         <MonitorHistory api={api} item={item} appId={appId} user={user} />
       </div>
     ));

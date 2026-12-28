@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { Link, Navigate, Route, Routes, NavLink, useMatch } from 'react-router';
 import {
   ChevronRight,
   LayoutGrid,
+  Activity,
   Settings2,
   SquareStack,
   ShieldCheck,
@@ -15,6 +16,8 @@ import { Brand, Failure, Loading } from './components/common.jsx';
 import { Applications } from './pages/Applications.jsx';
 import { CreateApplication } from './pages/CreateApplication.jsx';
 import { ApplicationDetails } from './pages/ApplicationDetails.jsx';
+
+const Dashboard = lazy(() => import('./pages/Dashboard.jsx'));
 
 export function App(props) {
   return <SessionScope key={props.subject} {...props} />;
@@ -37,6 +40,7 @@ function Shell({ api, subject, account }) {
   const appId = id.safeParse(useMatch('/apps/:id/*')?.params.id).data;
   const isCreating = appId === 'new';
   const isViewingApp = !!appId && !isCreating;
+  const dashboard = useMatch('/dashboard');
   const settings = useMatch('/apps/:id/settings');
   const user = me.data;
   const section = settings ? 'Settings' : 'Overview';
@@ -55,7 +59,10 @@ function Shell({ api, subject, account }) {
         </Link>
         <nav aria-label="Workspace" onClick={() => setNavOpen(false)}>
           <span className="eyebrow">Workspace</span>
-          <Link className={!isViewingApp ? 'active' : ''} to="/apps">
+          <NavLink to="/dashboard">
+            <Activity /> Monitoring
+          </NavLink>
+          <Link className={!isViewingApp && !dashboard ? 'active' : ''} to="/apps">
             <LayoutGrid /> Applications
           </Link>
           {isViewingApp && (
@@ -94,6 +101,11 @@ function Shell({ api, subject, account }) {
             <PanelLeft />
           </button>
           <Link to="/apps">Applications</Link>
+          {dashboard && (
+            <>
+              <ChevronRight /> Monitoring
+            </>
+          )}
           {appId && (
             <>
               <ChevronRight />
@@ -120,6 +132,14 @@ function OwnerRoutes({ api, me }) {
   }
   return (
     <Routes>
+      <Route
+        path="/dashboard"
+        element={
+          <Suspense fallback={<Loading />}>
+            <Dashboard api={api} user={user} />
+          </Suspense>
+        }
+      />
       <Route path="/apps" element={<Applications api={api} user={user} />} />
       <Route path="/apps/new" element={<CreateApplication api={api} user={user} />} />
       <Route path="/apps/:appId" element={<ApplicationDetails api={api} user={user} />} />

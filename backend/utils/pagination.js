@@ -48,3 +48,11 @@ export function cursors(secret, collection = 'apps') {
     },
   };
 }
+
+export function historyPage(rows, limit, dateField, codec, ownerId) {
+  const items = rows.slice(0, limit);
+  if (rows.length <= limit) return { items, next: null };
+  const last = items.at(-1);
+  const next = codec.encode(ownerId, { id: last.id, createdAt: last[dateField] });
+  return { items, next };
+}

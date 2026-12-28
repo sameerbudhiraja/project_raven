@@ -16,6 +16,7 @@ export default defineConfig(({ mode }) => {
     throw new Error('Expected same-origin VITE_API_BASE=/api/v1');
   return {
     envDir,
+    resolve: { dedupe: ['react-is'] },
     define: {
       'import.meta.env.VITE_CLERK_PUBLISHABLE_KEY': JSON.stringify(
         env.CLERK_PUBLISHABLE_KEY || env.VITE_CLERK_PUBLISHABLE_KEY || '',
