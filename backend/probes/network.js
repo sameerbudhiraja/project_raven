@@ -1,7 +1,7 @@
 import { Resolver } from 'node:dns/promises';
 import { BlockList, isIP } from 'node:net';
 import { z } from 'zod';
-import { targetUrl } from '../../api-schemas.js';
+import { targetUrl } from '../../shared/schemas/monitor.schema.js';
 import { ApiError } from '../utils/apiError.js';
 
 const blockedAddresses = new BlockList();

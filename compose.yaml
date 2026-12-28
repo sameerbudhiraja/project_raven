@@ -95,6 +95,8 @@ services:
   redis:
     image: redis:7-alpine
     command: ['redis-server', '--maxmemory-policy', 'noeviction', '--save', '']
+    ports:
+      - '127.0.0.1:6379:6379'
     networks: [queue]
     healthcheck:
       test: ['CMD', 'redis-cli', 'ping']

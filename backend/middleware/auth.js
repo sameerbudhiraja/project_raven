@@ -1,4 +1,4 @@
-import { requireOwner } from '../services/auth.js';
+import { requireOwner } from '../modules/auth/auth.service.js';
 import { ApiError } from '../utils/apiError.js';
 
 export function authenticate(auth, origin) {

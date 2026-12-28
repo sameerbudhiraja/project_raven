@@ -1,5 +1,5 @@
 import { test, expect } from 'vitest';
-import { transition, ratios, firstDue } from '../../backend/monitoring/rules.js';
+import { transition, ratios, firstDue } from '../../backend/modules/monitoring/rules.js';
 
 test('gaps break both streaks without closing incidents', () => {
   const blank = {

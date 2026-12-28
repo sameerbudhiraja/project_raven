@@ -1,6 +1,11 @@
-import { evaluateResponse } from '../../evaluate-response.js';
+import { evaluateResponse } from '../../shared/evaluate-response.js';
 import { expect, test } from 'vitest';
-import { assertion, createMonitor, updateMonitor, targetUrl } from '../../api-schemas.js';
+import {
+  assertion,
+  createMonitor,
+  updateMonitor,
+  targetUrl,
+} from '../../shared/schemas/monitor.schema.js';
 
 test('normalizes default ports, hostnames and paths without making requests', () => {
   expect(targetUrl.parse('HTTPS://API.Example.com:443/health')).toBe(

@@ -3,7 +3,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY frontend/package.json frontend/
 RUN npm ci -w frontend --ignore-scripts --no-audit --no-fund
-COPY api-schemas.js evaluate-response.js ./
+COPY shared shared
 COPY frontend frontend
 RUN npm run build:frontend
 

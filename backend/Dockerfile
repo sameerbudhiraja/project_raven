@@ -16,7 +16,7 @@ USER node
 CMD ["node", "node_modules/prisma/build/index.js", "migrate", "deploy"]
 
 FROM dependencies AS build
-COPY api-schemas.js evaluate-response.js ./
+COPY shared shared
 COPY backend backend
 RUN npm run build:backend
 

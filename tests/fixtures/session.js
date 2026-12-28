@@ -1,5 +1,5 @@
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { clerkSession } from '../../backend/services/clerk.js';
+import { clerkSession } from '../../backend/modules/auth/clerk.js';
 
 export const origin = 'http://127.0.0.1:5191';
 const issuer = 'https://fixture.clerk.accounts.dev';

@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router';
 import { Braces, FlaskConical, Globe2 } from 'lucide-react';
-import { createApplication, environment } from '../../../api-schemas.js';
+import { createApplication, environment } from '../../../shared/schemas/application.schema.js';
 import { Failure } from '../components/common.jsx';
 
 const icons = { development: Braces, staging: FlaskConical, production: Globe2 };

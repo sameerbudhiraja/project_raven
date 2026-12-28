@@ -2,7 +2,7 @@ import { lazy, Suspense, useState } from 'react';
 import { Link, useParams, useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Copy, Mail, Settings2, Sparkles } from 'lucide-react';
-import { id } from '../../../api-schemas.js';
+import { id } from '../../../shared/schemas/common.schema.js';
 import { AppIcon, Badge, Failure, Freshness, Loading } from '../components/common.jsx';
 
 const Monitors = lazy(() => import('../components/Monitors.jsx'));

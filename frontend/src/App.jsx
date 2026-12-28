@@ -9,7 +9,7 @@ import {
   ShieldCheck,
   PanelLeft,
 } from 'lucide-react';
-import { id } from '../../api-schemas.js';
+import { id } from '../../shared/schemas/common.schema.js';
 import { client } from './api/client.js';
 import { Brand, Failure, Loading } from './components/common.jsx';
 import { Applications } from './pages/Applications.jsx';

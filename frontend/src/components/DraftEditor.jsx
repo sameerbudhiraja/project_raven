@@ -1,7 +1,11 @@
 import { useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { evaluateField } from '../../../evaluate-response.js';
-import { assertion, createMonitor, monitorIntervalsSec } from '../../../api-schemas.js';
+import { evaluateField } from '../../../shared/evaluate-response.js';
+import {
+  assertion,
+  createMonitor,
+  monitorIntervalsSec,
+} from '../../../shared/schemas/monitor.schema.js';
 import { useSubmissionKey } from '../api/useSubmissionKey.js';
 import { Failure } from './common.jsx';
 

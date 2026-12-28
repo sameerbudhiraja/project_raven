@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { ApiError } from './apiError.js';
-import { id } from '../../api-schemas.js';
+import { id } from '../../shared/schemas/common.schema.js';
 import { z } from 'zod';
 
 export function pageByCreation(rows, limit, formatItem) {
@@ -14,7 +14,8 @@ function invalidCursor(cause) {
   return new ApiError(400, 'BAD_CURSOR', 'Invalid page cursor.', undefined, { cause });
 }
 
-const payload = z.strictObject({ id, createdAt: z.iso.datetime() });
+const payload = z.strictObject({ id, createdAt: z.iso.datetime() }); // cursor payload
+
 export function cursors(secret, collection = 'apps') {
   function sign(ownerId, data) {
     return createHmac('sha256', secret)
