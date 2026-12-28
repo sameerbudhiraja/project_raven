@@ -1,14 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { minuteMs } from '../../utils/time.js';
 import { findJob, lockJobMonitor, suspendMonitor, leaseJob, releaseJob } from './job.repository.js';
-import { hasProof, maxAttempts, maxJobAgeMs } from './rules.js';
+import { canRunChecks, maxAttempts, maxJobAgeMs } from './rules.js';
 import { gap, probe } from './probe.js';
 import { finalize } from './finalize.js';
 
 const leaseMs = 20_000;
 const retryDelayMs = 2_000;
 const systemClock = () => new Date();
-
 
 async function withLockedJob(db, id, clock, logic) {
   // STEP: 8 return row and token (lock and validate and then run claiming logic and then return the claimed monitor and unique token).
@@ -20,7 +19,7 @@ async function withLockedJob(db, id, clock, logic) {
     if (!job || job.version !== row.version || job.state === 'CANCELLED' || job.state === 'FINAL')
       return;
     const now = clock();
-    if (!hasProof(row, now)) {
+    if (!canRunChecks(row, row.ownerRole, now)) {
       await suspendMonitor(tx, row);
       return;
     }
@@ -30,7 +29,6 @@ async function withLockedJob(db, id, clock, logic) {
     return logic(tx, row, job, now);
   });
 }
-
 
 export function claimCheck(db, id, clock = systemClock) {
   // STEP: 5 started leasing the monitor
@@ -73,7 +71,7 @@ export async function runCheck(db, id, network, clock = systemClock) {
   // STEP: 1 Enter ClaimCheck
   // STEP: 9 got leased monitor with unique token in lease variable.
   const lease = await claimCheck(db, id, clock);
-  
+
   if (!lease) return;
 
   // return { status, reason, outcome: reason === 'PASS' ? 'PASS' : 'FAIL' };

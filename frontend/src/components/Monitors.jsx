@@ -17,7 +17,15 @@ const badgeClasses = {
 export default function Monitors({ appId, api, user }) {
   const cache = useQueryClient();
   const queryKey = [user.id, 'app', appId, 'monitors'];
-  const query = useQuery({ queryKey, queryFn: () => api.monitors(appId), refetchInterval: 15000 });
+  const isAdmin = user.role === 'admin';
+  const [pages, setPages] = useState([]);
+  const cursor = pages.at(-1);
+  const query = useQuery({
+    queryKey: [...queryKey, 'list', cursor],
+    queryFn: () => api.monitors(appId, cursor),
+    refetchInterval: 15000,
+    refetchOnMount: 'always',
+  });
   const [editing, setEditing] = useState(null);
   const [archiveTarget, setArchiveTarget] = useState(null);
   const pendingArchive = query.data?.items.find(
@@ -42,6 +50,7 @@ export default function Monitors({ appId, api, user }) {
       return (
         <DraftEditor
           api={api}
+          isAdmin={isAdmin}
           appId={appId}
           draft={editing === 'new' ? undefined : editing}
           close={() => {
@@ -49,6 +58,7 @@ export default function Monitors({ appId, api, user }) {
             void refresh();
           }}
           saved={async () => {
+            if (editing === 'new') setPages([]);
             await refresh();
             setEditing(null);
           }}
@@ -65,7 +75,7 @@ export default function Monitors({ appId, api, user }) {
       return (
         <div className="preference text-slate-500">
           <Activity size={18} />
-          No monitors yet
+          {cursor ? 'No more monitors on this page' : 'No monitors yet'}
         </div>
       );
     }
@@ -137,7 +147,13 @@ export default function Monitors({ appId, api, user }) {
             <small>Editing and archiving are unavailable until recovery.</small>
           </div>
         )}
-        <HostVerification key={item.version} api={api} item={item} refresh={refresh} />
+        <HostVerification
+          key={item.version}
+          api={api}
+          item={item}
+          refresh={refresh}
+          isAdmin={isAdmin}
+        />
         <Link
           className="flex items-center gap-2 font-medium text-indigo-700"
           to={'/dashboard?monitorId=' + item.id}
@@ -156,7 +172,11 @@ export default function Monitors({ appId, api, user }) {
       <div className="section-title flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 id="monitor-heading">{editing ? editorTitle : 'Monitors'}</h2>
-          <p>Verify your host, then run a check or start a schedule.</p>
+          <p>
+            {isAdmin
+              ? 'Admins can run checks and start schedules without host verification.'
+              : 'Verify your host, then run a check or start a schedule.'}
+          </p>
         </div>
         {!editing && (
           <button className="primary" disabled={!!pendingArchive} onClick={() => setEditing('new')}>
@@ -166,6 +186,24 @@ export default function Monitors({ appId, api, user }) {
         )}
       </div>
       {renderMonitors()}
+      {!editing && (cursor || query.data?.next) && (
+        <div className="actions">
+          <button
+            className="secondary"
+            disabled={!cursor || query.isFetching || !!pendingArchive}
+            onClick={() => setPages(pages.slice(0, -1))}
+          >
+            Newer monitors
+          </button>
+          <button
+            className="secondary"
+            disabled={!query.data?.next || query.isFetching || !!pendingArchive}
+            onClick={() => setPages([...pages, query.data.next])}
+          >
+            Older monitors
+          </button>
+        </div>
+      )}
       {archive.error && <Failure error={archive.error} />}
     </section>
   );

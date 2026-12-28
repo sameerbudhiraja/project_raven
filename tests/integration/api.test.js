@@ -1,3 +1,4 @@
+import { unsafe } from '../../backend/probes/network.js';
 import { dashboard, dashboardChecks } from '../../shared/schemas/dashboard.schema.js';
 import { ApplicationService } from '../../backend/modules/applications/application.service.js';
 import { MonitorService } from '../../backend/modules/monitors/monitor.service.js';
@@ -22,7 +23,7 @@ const sql = new PrismaClient({ datasourceUrl: testUrl() });
 const logger = apiLogger('error');
 logger.silent = true;
 const network = {
-  validate: async () => {},
+  validate: vi.fn(async () => {}),
   txt: vi.fn(),
   get: vi.fn(),
 };
@@ -956,6 +957,176 @@ test('dashboard scopes samples across applications, merges raw latency and pagin
   const empty = dashboard.parse((await request('/dashboard', owner)).data);
   expect(empty.monitors).toEqual([]);
   expect(empty.overall.metrics.total).toBe(0);
+});
+
+test('admins can exceed the monitor quota without bypassing account, host or request checks', async () => {
+  const subject = prefix + '_admin';
+  await sql.account.create({ data: { clerkSubject: subject, role: 'admin' } });
+  const admin = (await request('/me', subject)).data;
+  expect(admin.role).toBe('admin');
+  const appId = (await request('/apps', subject, 'POST', input)).data.id;
+  const list = '/apps/' + appId + '/monitors';
+  const regular = prefix + '_regular';
+  const otherApp = (await request('/apps', regular, 'POST', input)).data.id;
+  try {
+    for (let n = 0; n < 11; n++) {
+      const created = await request(list, subject, 'POST', {
+        ...draft,
+        url: 'https://admin.example.com/check/' + n,
+      });
+      expect(created.status).toBe(201);
+    }
+    expect((await request(list, subject, 'POST', { ...draft, url: 'http://127.0.0.1' })).code).toBe(
+      'UNSAFE_TARGET',
+    );
+    expect((await request(list, subject, 'POST', { ...draft, verified: true })).code).toBe(
+      'INVALID_INPUT',
+    );
+    const monitors = (await request(list, subject)).data.items;
+    expect(monitors).toHaveLength(11);
+    const [item, another] = monitors;
+    const path = '/monitors/' + item.id;
+    expect(item).toMatchObject({ verified: false, proofUntil: null });
+    expect((await request(path, bob)).status).toBe(404);
+    const owner = (
+      await request('/me', regular, 'GET', undefined, undefined, undefined, undefined, undefined, {
+        role: 'admin',
+      })
+    ).data;
+    expect(owner.role).toBe('owner');
+    expect((await request('/apps/' + otherApp, subject)).status).toBe(404);
+    expect((await request('/apps/' + otherApp + '/monitors', subject, 'POST', draft)).status).toBe(
+      404,
+    );
+    const action = (name, version = 1) =>
+      request(
+        path + '/' + name,
+        subject,
+        'POST',
+        {},
+        randomUUID(),
+        'application/json',
+        JSON.stringify(String(version)),
+      );
+    expect((await action('activate', 2)).code).toBe('VERSION_CONFLICT');
+    network.validate.mockRejectedValueOnce(unsafe());
+    expect((await action('activate')).code).toBe('UNSAFE_TARGET');
+    expect(network.validate).toHaveBeenCalledWith(item.url);
+    network.get.mockRejectedValueOnce(unsafe());
+    expect((await action('check')).code).toBe('UNSAFE_TARGET');
+    for (let n = 0; n < 4; n++) {
+      network.get.mockResolvedValueOnce({ status: 200, body: '{"db":{"ready":true}}' });
+      expect((await action('check')).data.outcome).toBe('PASS');
+    }
+    expect((await action('check')).status).toBe(429);
+    const active = await action('activate');
+    expect(active.data).toMatchObject({ state: 'ACTIVE', version: 2 });
+    const service = new MonitorService(sql, network, 1);
+    // Regular users retain their slot even with an active admin monitor.
+    const verified = await sql.monitor.create({
+      data: {
+        ...draft,
+        appId: otherApp,
+        verifiedHost: 'api.example.com',
+        proofUntil: new Date(Date.now() + 60000),
+      },
+    });
+    await expect(
+      service.activate(owner, verified.id, 1, randomUUID(), randomUUID()),
+    ).resolves.toMatchObject({ state: 'ACTIVE' });
+    await expect(
+      service.activate(admin, another.id, 1, randomUUID(), randomUUID()),
+    ).resolves.toMatchObject({ state: 'ACTIVE' });
+    const edited = await service.change(admin, item.id, 2, { intervalSec: 180 }, randomUUID());
+    expect(edited).toMatchObject({ state: 'ACTIVE', verified: false, proofUntil: null });
+    const changed = await service.change(
+      admin,
+      item.id,
+      3,
+      { url: 'https://another.example.com/' },
+      randomUUID(),
+    );
+    expect(changed).toMatchObject({ state: 'DRAFT', nextDueAt: null, verified: false });
+    expect((await request('/dashboard', subject)).data.monitors).toHaveLength(11);
+    await sql.account.update({ where: { id: admin.id }, data: { role: 'owner' } });
+    await planChecks(sql, new Date());
+    expect((await request('/monitors/' + another.id, subject)).data.state).toBe('PAUSED');
+    expect((await request(list, subject, 'POST', draft)).code).toBe('MONITOR_LIMIT');
+    expect((await action('check', 4)).code).toBe('PROOF_REQUIRED');
+    expect((await action('activate', 4)).code).toBe('PROOF_REQUIRED');
+    await expect(
+      sql.monitor.update({
+        where: { id: item.id },
+        data: { state: 'ACTIVE', nextDueAt: new Date() },
+      }),
+    ).rejects.toThrow(/Active monitor requires host verification/);
+  } finally {
+    await erase(subject, appId);
+    await erase(regular, otherApp);
+  }
+});
+
+test('admin checks honor revocation before activation, execution and finalization', async () => {
+  const subject = prefix + '_role_changes';
+  const account = await sql.account.create({ data: { clerkSubject: subject, role: 'admin' } });
+  const appId = (await request('/apps', subject, 'POST', input)).data.id;
+  const setRole = (role) => sql.account.update({ where: { id: account.id }, data: { role } });
+  const service = new MonitorService(sql, network);
+  try {
+    const { id } = await service.create(account, appId, draft, randomUUID(), randomUUID());
+    const activate = (version) =>
+      service.activate(account, id, version, randomUUID(), randomUUID());
+    network.validate.mockImplementationOnce(async () => {
+      await setRole('owner');
+    });
+    await expect(activate(1)).rejects.toMatchObject({ code: 'PROOF_REQUIRED' });
+    await setRole('admin');
+    const active = await activate(1);
+    const clock = () => new Date(active.nextDueAt);
+    async function schedule(scheduledAt) {
+      await planChecks(sql, scheduledAt);
+      const job = await sql.checkJob.findUniqueOrThrow({
+        where: { monitorId_scheduledAt: { monitorId: id, scheduledAt } },
+      });
+      return job.id;
+    }
+    const job = await schedule(clock());
+    const transport = { get: vi.fn(async () => ({ status: 200, body: '{"db":{"ready":true}}' })) };
+    await runCheck(sql, job, transport, clock);
+    expect(transport.get).toHaveBeenCalledOnce();
+    expect((await sql.checkJob.findUniqueOrThrow({ where: { id: job } })).outcome).toBe('PASS');
+    const next = () => new Date(clock().getTime() + draft.intervalSec * 1000);
+    const pending = await schedule(next());
+    const lease = await claimCheck(sql, pending, next);
+    await setRole('owner');
+    await finishCheck(
+      sql,
+      pending,
+      lease.token,
+      { outcome: 'PASS', status: 200, reason: 'PASS', durationMs: 10 },
+      next,
+    );
+    expect((await sql.checkJob.findUniqueOrThrow({ where: { id: pending } })).state).toBe(
+      'CANCELLED',
+    );
+    expect((await service.get(account, id)).state).toBe('PAUSED');
+    await setRole('admin');
+    const resumed = await activate(3);
+    const later = () => new Date(next().getTime() + draft.intervalSec * 1000);
+    await sql.monitor.update({ where: { id }, data: { nextDueAt: later() } });
+    expect(resumed.state).toBe('ACTIVE');
+    const queued = await schedule(later());
+    await sql.account.update({ where: { id: account.id }, data: { disabledAt: new Date() } });
+    await runCheck(sql, queued, transport, later);
+    expect(transport.get).toHaveBeenCalledOnce();
+    expect((await sql.checkJob.findUniqueOrThrow({ where: { id: queued } })).state).toBe(
+      'CANCELLED',
+    );
+    expect((await request('/me', subject)).code).toBe('ACCOUNT_DISABLED');
+  } finally {
+    await sql.account.update({ where: { id: account.id }, data: { disabledAt: null } });
+    await erase(subject, appId);
+  }
 });
 
 test('liveness, schema readiness, dependency outage and shutdown', async () => {

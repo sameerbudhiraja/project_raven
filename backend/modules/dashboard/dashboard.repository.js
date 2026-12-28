@@ -1,4 +1,3 @@
-import { Prisma } from '@prisma/client';
 import { checkSelect, incidentSelect } from '../history/history.repository.js';
 import { ApiError } from '../../utils/apiError.js';
 
@@ -26,16 +25,19 @@ export function listDashboardMonitors(db, ownerId) {
   });
 }
 
-// The IDs come from the owner's monitor query in the same database snapshot.
+// Scope in SQL so large accounts do not need one bound parameter per monitor.
 // Group the original samples at all four levels so no percentile is averaged.
-export function aggregateChecks(db, ids, { from, to, bucketMs }) {
+export function aggregateChecks(db, ownerId, { from, to, bucketMs }) {
   return db.$queryRaw`
     WITH slots AS (
       SELECT "monitorId", outcome, "scheduledAt", "intervalSec",
         CASE WHEN status IS NOT NULL THEN "durationMs" END AS latency,
         LEAD("scheduledAt") OVER (PARTITION BY "monitorId" ORDER BY "scheduledAt") AS next_slot
       FROM "CheckJob"
-      WHERE "monitorId" IN (${Prisma.join(ids)}) AND state = 'FINAL'
+      WHERE "monitorId" IN (
+        SELECT m.id FROM "Monitor" m JOIN "Application" a ON a.id = m."appId"
+        WHERE a."ownerId" = ${ownerId} AND a."deletingAt" IS NULL AND m.state <> 'ARCHIVED'
+      ) AND state = 'FINAL'
         AND "scheduledAt" >= ${from} AND "scheduledAt" < ${to}
     ), samples AS (
       SELECT "monitorId", outcome, latency,
@@ -59,11 +61,11 @@ export function aggregateChecks(db, ids, { from, to, bucketMs }) {
     GROUP BY GROUPING SETS ((), ("monitorId"), (bucket), ("monitorId", bucket))`;
 }
 
-export function countFailures(db, ids, { from, to }) {
+export function countFailures(db, ownerId, { from, to }) {
   return db.checkJob.groupBy({
     by: ['monitorId', 'reason'],
     where: {
-      monitorId: { in: ids },
+      monitor: ownedMonitors(ownerId),
       state: 'FINAL',
       outcome: 'FAIL',
       scheduledAt: { gte: from, lt: to },

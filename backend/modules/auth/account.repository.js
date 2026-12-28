@@ -1,3 +1,6 @@
+import { ApiError } from '../../utils/apiError.js';
+import { requireOwner } from './auth.service.js';
+
 export async function provisionAccount(db, clerkSubject) {
   const select = { id: true, role: true, disabledAt: true };
   const where = { clerkSubject };
@@ -5,7 +8,12 @@ export async function provisionAccount(db, clerkSubject) {
   return existing ?? db.account.upsert({ where, select, create: where, update: where });
 }
 
-// row-level data base lock for prevent race conditions
+// Re-read privileges under the account lock, including after external I/O.
 export async function lockOwner(tx, ownerId) {
-  await tx.$queryRaw`SELECT id FROM "Account" WHERE id = ${ownerId} FOR UPDATE`;
+  const [owner] =
+    await tx.$queryRaw`SELECT id, role, "disabledAt" FROM "Account" WHERE id = ${ownerId} FOR UPDATE`;
+  if (!owner || owner.disabledAt)
+    throw new ApiError(403, 'ACCOUNT_DISABLED', 'This account is disabled.');
+  requireOwner(owner);
+  return owner.role;
 }

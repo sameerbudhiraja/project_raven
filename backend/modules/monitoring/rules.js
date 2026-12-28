@@ -48,9 +48,6 @@ export function transition(row, outcome, at) {
   return { state, event: row.incidentId ? 'RESOLVED' : null };
 }
 
-/**
- * @return {boolean} 
- */
 export function hasProof(row, now = new Date()) {
   return (
     row.state !== 'ARCHIVED' &&
@@ -58,4 +55,10 @@ export function hasProof(row, now = new Date()) {
     !!row.proofUntil &&
     row.proofUntil > now
   );
+}
+
+// A role exemption never creates proof that could survive demotion.
+export function canRunChecks(row, role, now = new Date()) {
+  if (row.state === 'ARCHIVED') return false;
+  return role === 'admin' || (role === 'owner' && hasProof(row, now));
 }

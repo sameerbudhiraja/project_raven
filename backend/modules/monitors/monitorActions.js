@@ -45,10 +45,10 @@ export async function saveResult(tx, request, action, digest, row, response) {
 
 export async function loadMonitorAndReceipt(tx, request, action, digest) {
   const key = getReceiptKey(request, action);
-  await lockOwner(tx, key.ownerId);
+  const role = await lockOwner(tx, key.ownerId);
   const row = await lockMonitor(tx, key.ownerId, request.id);
   if (!row) throw new ApiError(404, 'NOT_FOUND', 'Monitor not found.');
   const prior = await findReceipt(tx, key, new Date());
   if (prior) requireMatchingInput(prior, digest);
-  return { row, prior: prior?.response };
+  return { row, role, prior: prior?.response };
 }

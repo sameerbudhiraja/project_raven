@@ -1,3 +1,4 @@
+import { canManageApplications } from '../../../shared/schemas/auth.schema.js';
 import { ApiError } from '../../utils/apiError.js';
 
 export class AuthService {
@@ -19,7 +20,7 @@ export class AuthService {
 }
 
 export function requireOwner(principal) {
-  if (principal.role !== 'owner')
-    throw new ApiError(403, 'FORBIDDEN', 'Only owners can manage applications.');
+  if (!canManageApplications(principal.role))
+    throw new ApiError(403, 'FORBIDDEN', 'Only owners and admins can manage applications.');
   return principal.id;
 }

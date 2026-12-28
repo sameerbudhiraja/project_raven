@@ -21,10 +21,9 @@ export class DashboardService {
     return this.db.$transaction(
       async (tx) => {
         const monitors = await listDashboardMonitors(tx, ownerId);
-        const ids = monitors.map((item) => item.id);
-        if (!ids.length) return summarizeDashboard([], [], [], range);
-        const rows = await aggregateChecks(tx, ids, range);
-        const failures = await countFailures(tx, ids, range);
+        if (!monitors.length) return summarizeDashboard([], [], [], range);
+        const rows = await aggregateChecks(tx, ownerId, range);
+        const failures = await countFailures(tx, ownerId, range);
         return summarizeDashboard(monitors, rows, failures, range);
       },
       { isolationLevel: 'RepeatableRead' },

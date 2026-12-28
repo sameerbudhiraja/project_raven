@@ -47,9 +47,14 @@ export async function lockMonitor(tx, ownerId, id) {
   return findMonitor(tx, ownerId, id);
 }
 
-export async function activateMonitor(tx, row, limit) {
-  await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(7219301)`;
-  if ((await tx.monitor.count({ where: { state: 'ACTIVE' } })) >= limit) return null;
+export async function activateMonitor(tx, row, role, limit) {
+  if (role !== 'admin') {
+    await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(7219301)`;
+    const active = await tx.monitor.count({
+      where: { state: 'ACTIVE', application: { owner: { role: { not: 'admin' } } } },
+    });
+    if (active >= limit) return null;
+  }
   return tx.monitor.update({
     where: { id: row.id },
     data: {

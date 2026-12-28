@@ -1,4 +1,8 @@
-import { cleanupDashboardFixture, runDashboardCycle } from '../fixtures/dashboard.js';
+import {
+  createAdminFixture,
+  cleanupDashboardFixture,
+  runDashboardCycle,
+} from '../fixtures/dashboard.js';
 import { test, expect } from '@playwright/test';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
@@ -6,8 +10,8 @@ import { randomUUID } from 'node:crypto';
 
 let server;
 let dashboardFixture;
-async function start(page) {
-  server = fork('tests/fixtures/api.js');
+async function start(page, subject = 'user_raven_browser') {
+  server = fork('tests/fixtures/api.js', [subject]);
   const [token] = await once(server, 'message');
   await page.goto('/apps');
   await page.evaluate((value) => Reflect.set(window, 'fixtureToken', value), token);
@@ -193,4 +197,33 @@ test('verify, monitor a failure and recovery on the dashboard, then delete the a
   await page.goBack();
   await expect(page).toHaveURL(overview);
   await expect(page.getByText(/Application not found/)).toBeVisible();
+});
+
+test('admin can page through monitors and check, start and resume without proof', async ({
+  page,
+}) => {
+  const name = 'temp-' + randomUUID();
+  const subject = await createAdminFixture(name);
+  try {
+    await start(page, subject);
+    await page.getByRole('link', { name: new RegExp(name) }).click();
+    await page.getByRole('button', { name: 'New monitor' }).click();
+    const url = 'https://browser.example.com/health';
+    await page.getByLabel('Endpoint URL').fill(url);
+    await page.getByRole('button', { name: 'Save draft' }).click();
+    const row = page.locator('.preference').filter({ hasText: url });
+    await expect(row).toBeVisible();
+    await page.getByRole('button', { name: 'Older monitors' }).click();
+    await expect(row).toHaveCount(0);
+    await expect(page.getByText(/browser\.example\.com\/seed\//)).toHaveCount(1);
+    await page.getByRole('button', { name: 'Newer monitors' }).click();
+    await row.getByRole('button', { name: 'Run check' }).click();
+    await expect(row.getByText('PASS', { exact: true })).toBeVisible();
+    await row.getByRole('button', { name: 'Activate' }).click();
+    await row.getByRole('button', { name: 'Pause' }).click();
+    await row.getByRole('button', { name: 'Resume' }).click();
+    await expect(row.getByRole('button', { name: 'Pause' })).toBeVisible();
+  } finally {
+    await cleanupDashboardFixture(name, subject);
+  }
 });

@@ -29,7 +29,9 @@ const { app, stop } = createApp({
   logger: apiLogger('error'),
   cursorSecret: randomUUID(),
 });
-const server = app.listen(3191, '127.0.0.1', () => process.send?.(token('user_raven_browser')));
+const server = app.listen(3191, '127.0.0.1', () =>
+  process.send?.(token(process.argv[2] ?? 'user_raven_browser')),
+);
 process.once('disconnect', () => {
   stop();
   server.close(async () => {

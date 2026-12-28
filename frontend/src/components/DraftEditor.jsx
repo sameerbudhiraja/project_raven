@@ -25,7 +25,7 @@ const previewMessages = {
   BODY_TOO_LARGE: 'Use a sample of 64 KiB or less.',
 };
 
-export function DraftEditor({ api, appId, draft, close, saved }) {
+export function DraftEditor({ api, appId, draft, close, saved, isAdmin }) {
   const rule = draft?.assertion;
   const [hasAssertion, setHasAssertion] = useState(!!rule);
   const [valueType, setValueType] = useState(rule ? typeof rule.equals : 'boolean');
@@ -96,7 +96,11 @@ export function DraftEditor({ api, appId, draft, close, saved }) {
           />
           <small id="target-help">
             Use a public HTTP or HTTPS endpoint. Omit query strings, fragments and secrets.
-            {draft?.verified &&
+            {isAdmin &&
+              draft?.state === 'ACTIVE' &&
+              ' Changing the URL stops scheduling until you activate the new target.'}
+            {!isAdmin &&
+              draft?.verified &&
               ' Changing the URL stops scheduling and requires verification again.'}
           </small>
         </div>

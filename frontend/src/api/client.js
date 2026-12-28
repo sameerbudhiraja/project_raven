@@ -95,8 +95,12 @@ export function client(getToken) {
     verify: async (id, challengeId) =>
       verification.parse(await action(id, 'verify', { challengeId })),
     check: async (id, version) => observation.parse(await action(id, 'check', {}, version)),
-    monitors: async (appId) =>
-      monitorPage.parse(await call('/apps/' + encodeURIComponent(appId) + '/monitors')),
+    monitors: async (appId, cursor) => {
+      const path = '/apps/' + encodeURIComponent(appId) + '/monitors';
+      return monitorPage.parse(
+        await call(path + (cursor ? '?cursor=' + encodeURIComponent(cursor) : '')),
+      );
+    },
     createMonitor: async (appId, input, key) =>
       monitorReceipt.parse(
         await call('/apps/' + encodeURIComponent(appId) + '/monitors', 'POST', input, {

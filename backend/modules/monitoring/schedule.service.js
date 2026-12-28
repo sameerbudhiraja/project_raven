@@ -8,7 +8,7 @@ import {
   markPublished,
   suspendMonitor,
 } from './job.repository.js';
-import { hasProof, maxAttempts, maxJobAgeMs } from './rules.js';
+import { canRunChecks, maxAttempts, maxJobAgeMs } from './rules.js';
 import { gap } from './probe.js';
 import { finalize } from './finalize.js';
 
@@ -30,7 +30,7 @@ export function planChecks(db, now = new Date()) {
       const rows = await lockDueMonitors(tx, now);
       const dispatch = [];
       for (const row of rows) {
-        if (!hasProof(row, now)) {
+        if (!canRunChecks(row, row.ownerRole, now)) {
           await suspendMonitor(tx, row);
           continue;
         }

@@ -10,6 +10,7 @@ datasource db {
 enum Role {
   owner
   operator
+  admin
 }
 
 enum Environment {

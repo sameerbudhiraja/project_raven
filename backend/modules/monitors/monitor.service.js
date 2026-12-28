@@ -12,7 +12,7 @@ import {
   updateMonitor,
 } from './monitor.repository.js';
 import { pageByCreation } from '../../utils/pagination.js';
-import { hasProof } from '../monitoring/rules.js';
+import { canRunChecks, hasProof } from '../monitoring/rules.js';
 import { monitor } from '../../../shared/schemas/monitor.schema.js';
 import { hash, receiptExpiry, requireMatchingInput } from '../../utils/idempotency.js';
 import { ApiError } from '../../utils/apiError.js';
@@ -76,7 +76,7 @@ export class MonitorService {
     // The shared strict schema emits fields in contract order.
     const digest = hash(JSON.stringify(input));
     return this.db.$transaction(async (tx) => {
-      await lockOwner(tx, ownerId);
+      const role = await lockOwner(tx, ownerId);
       if (!(await findParentApplication(tx, scope)))
         throw new ApiError(404, 'NOT_FOUND', 'Application not found.');
       const now = new Date();
@@ -86,7 +86,7 @@ export class MonitorService {
         if (!existing.monitorId) throw new Error('Missing monitor receipt');
         return { id: existing.monitorId, state: 'DRAFT', version: 1 };
       }
-      if ((await countLiveMonitors(tx, ownerId)) >= maxLiveMonitors)
+      if (role !== 'admin' && (await countLiveMonitors(tx, ownerId)) >= maxLiveMonitors)
         throw new ApiError(
           409,
           'MONITOR_LIMIT',
@@ -113,7 +113,7 @@ export class MonitorService {
     // Recheck ownership, version and proof after DNS validation outside the transaction.
     const activateIfValid = (shouldCommit) =>
       this.db.$transaction(async (tx) => {
-        await lockOwner(tx, ownerId);
+        const role = await lockOwner(tx, ownerId);
         const row = await lockMonitor(tx, ownerId, id);
         if (!row) throw monitorNotFound();
         const prior = await findReceipt(tx, scope, new Date());
@@ -129,10 +129,10 @@ export class MonitorService {
           );
         if (row.state !== 'DRAFT' && row.state !== 'PAUSED')
           throw new ApiError(409, 'INVALID_STATE', 'Select a draft or paused monitor.');
-        if (!hasProof(row))
+        if (!canRunChecks(row, role))
           throw new ApiError(409, 'PROOF_REQUIRED', 'Verify the host before scheduling checks.');
         if (!shouldCommit) return { url: row.url };
-        const updated = await activateMonitor(tx, row, this.capacity);
+        const updated = await activateMonitor(tx, row, role, this.capacity);
         if (!updated) throw new ApiError(409, 'CAPACITY', 'All monitoring slots are in use.');
         const body = {
           state: updated.state,
@@ -172,7 +172,7 @@ export class MonitorService {
     const ownerId = requireOwner(user);
     return this.db.$transaction(async (tx) => {
       // Use the same lock as creation so archive releases quota atomically.
-      await lockOwner(tx, ownerId);
+      const role = await lockOwner(tx, ownerId);
       const row = await lockMonitor(tx, ownerId, id);
       if (!row) throw monitorNotFound();
       if (row.version !== version)
@@ -197,7 +197,7 @@ export class MonitorService {
       const hasNewUrl = isEdit && changes.url !== undefined && changes.url !== row.url;
       const shouldResetProof = changes === 'archive' || hasNewUrl;
       const shouldSchedule = isEdit && row.state === 'ACTIVE' && !shouldResetProof;
-      if (shouldSchedule && !hasProof(row))
+      if (shouldSchedule && !canRunChecks(row, role))
         throw new ApiError(409, 'PROOF_REQUIRED', 'Renew ownership verification first.');
 
       const scope = { ownerId, appId: row.appId };

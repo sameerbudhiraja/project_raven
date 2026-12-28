@@ -24,7 +24,7 @@ function healthColor(item) {
   return 'text-red-700';
 }
 
-export function HostVerification({ api, item, refresh }) {
+export function HostVerification({ api, item, refresh, isAdmin }) {
   const [isOpen, setOpen] = useState(false);
   const issue = useMutation({
     gcTime: 0,
@@ -50,6 +50,7 @@ export function HostVerification({ api, item, refresh }) {
   const challenge = issue.data;
   const result = check.data;
   const isVerified = item.verified && item.proofUntil && Date.parse(item.proofUntil) > Date.now();
+  const canCheck = isAdmin || isVerified;
   const verificationLabel = isVerified ? 'Renew proof' : 'Verify host';
   const isDns = issue.variables === 'dns';
   return (
@@ -78,14 +79,15 @@ export function HostVerification({ api, item, refresh }) {
           onClick={() => setOpen(!isOpen)}
         >
           {isOpen ? 'Hide verification' : verificationLabel}
+          {!isOpen && isAdmin && ' (optional)'}
         </button>
-        {isVerified && (
+        {canCheck && (
           <button className="secondary" disabled={isBusy} onClick={() => check.mutate()}>
             <Play />
             {check.isPending ? 'Checking…' : 'Run check'}
           </button>
         )}
-        {(isActive || isVerified) && (
+        {(isActive || canCheck) && (
           <button
             className={isActive ? 'secondary' : 'primary'}
             disabled={isBusy}
@@ -100,8 +102,11 @@ export function HostVerification({ api, item, refresh }) {
         <div className="mt-3 rounded-lg bg-slate-50 p-4">
           <strong className="break-all">Verify {new URL(item.url).hostname}</strong>
           <p>
-            Prove you control this host before Raven sends checks. Publish the value in DNS or an
-            HTTPS file. Creating a new value replaces the previous challenge.
+            {isAdmin
+              ? 'Host verification is optional for admins.'
+              : 'Prove you control this host before Raven sends checks.'}{' '}
+            Publish the value in DNS or an HTTPS file. Creating a new value replaces the previous
+            challenge.
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             {['dns', 'http'].map((method) => (

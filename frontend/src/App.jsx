@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   PanelLeft,
 } from 'lucide-react';
+import { canManageApplications } from '../../shared/schemas/auth.schema.js';
 import { id } from '../../shared/schemas/common.schema.js';
 import { client } from './api/client.js';
 import { Brand, Failure, Loading } from './components/common.jsx';
@@ -125,7 +126,7 @@ function OwnerRoutes({ api, me }) {
   if (me.isPending) return <Loading />;
   if (me.error) return <Failure error={me.error} retry={() => me.refetch()} />;
   const user = me.data;
-  if (user?.role !== 'owner') {
+  if (!canManageApplications(user?.role)) {
     return (
       <div className="panel p-7">Operator accounts do not have access to owner applications.</div>
     );
